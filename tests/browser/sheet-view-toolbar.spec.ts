@@ -321,6 +321,42 @@ test('worksheet slider keys change the view in tens and hundreds without touchin
   expect([after.revision, after.undo, after.redo, after.dirty]).toEqual([before.revision, before.undo, before.redo, before.dirty])
 })
 
+test('worksheet zoom presets and pointer drags share the active tab without creating edits', async ({ page }) => {
+  const footer = page.getByTestId('sheet-footer'), before = await capture(page)
+  const input = footer.getByRole('textbox', { name: '工作表缩放百分比', exact: true })
+  const handle = footer.getByRole('slider', { name: '工作表缩放' })
+  await footer.getByRole('button', { name: '工作表缩放百分比预设' }).click()
+  await page.getByRole('menuitem', { name: '150%', exact: true }).click()
+  await expect(handle).toHaveAttribute('aria-valuenow', '150')
+  await expect(input).toHaveValue('150%')
+  const box = (await handle.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 + 24, box.y + box.height / 2, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(async () => Number.parseInt(await input.inputValue(), 10)).toBeGreaterThan(150)
+  await expect(handle).toHaveAttribute('aria-valuenow', (await input.inputValue()).slice(0, -1))
+  expect(await capture(page)).toEqual(before)
+})
+
+test('a pending zoom draft cannot change a newly activated worksheet', async ({ page }) => {
+  await evaluateWorkbench(page, ({ officeAPI }) => {
+    const book = officeAPI.getActiveWorkbook()!, first = book.getActiveSheet()!
+    book.insertSheet('目标工作表').zoom(1.5)
+    book.setActiveSheet(first)
+  })
+  const footer = page.getByTestId('sheet-footer')
+  const input = footer.getByRole('textbox', { name: '工作表缩放百分比', exact: true })
+  await input.fill('300')
+  await evaluateWorkbench(page, ({ officeAPI }) => {
+    const book = officeAPI.getActiveWorkbook()!
+    book.setActiveSheet(book.getSheetByName('目标工作表')!)
+  })
+  await expect(input).toHaveValue('150%')
+  await input.press('Tab')
+  await expect(footer.getByRole('slider', { name: '工作表缩放' })).toHaveAttribute('aria-valuenow', '150')
+})
+
 test('a worksheet operation lock disables both zoom entries and releasing it restores footer input', async ({ page }) => {
   const footer = page.getByTestId('sheet-footer'), zoomIn = footer.getByRole('button', { name: '放大工作表', exact: true })
   await page.evaluate(async () => {

@@ -151,7 +151,7 @@ import type { useSheetFreehandCanvas } from './spreadsheet/use-sheet-freehand-ca
 import { canConfigurePanelSlicer, readSlicerPanelSourceFields } from '../features/slicer/slicer-panel-state'
 import { OFFICE_HISTORY_COMMANDS } from '../features/history/office-history-ui.ts'
 import { SHEET_ACTIVATION_OPERATION, SHEET_ACTIVATION_COMMAND_IDS, SET_WORKSHEET_ACTIVATE_COMMAND } from '../api/sheet-activation-commands.ts'
-import { sameSheetTabOwner, sameSheetTabContext, snapshotSheetTabContext, type SheetTabContext } from '../features/sheet-workbench/sheet-tab-navigation.ts'
+import { createSheetZoomOwner, sameSheetTabOwner, sameSheetTabContext, snapshotSheetTabContext, type SheetTabContext } from '../features/sheet-workbench/sheet-tab-navigation.ts'
 import { canInsertSlicerDrawing, slicerDialogPlacement, resolveExplicitSlicerSource, resolveSheetSlicerInsertSource, sameSheetSlicerInsertSource, type SheetSlicerInsertSource } from '../features/sheet-workbench/sheet-slicer-insert-context.ts'
 import { slicerPanelOwnerCurrent, type SlicerPanelOwner } from '../features/slicer/slicer-panel-owner'
 import { applySheetCrosshairOperation, DEFAULT_SHEET_CROSSHAIR_STATE, SHEET_CROSSHAIR_OPERATIONS, sheetCrosshairPalette,
@@ -856,13 +856,13 @@ watch([() => props.studio, () => workbook.value.id], ([studio, unitId], _previou
   const guard = studio.registerWorksheetZoomGuard(unitId, () => props.studio === studio && workbook.value.id === unitId && workbenchActive.value && Boolean(editingKey.value))
   onCleanup(() => guard.dispose())
 }, { immediate: true })
-function getSheetZoomOwner(): unknown {
+const getSheetZoomOwner = createSheetZoomOwner(() => {
   const studio = props.studio, unitId = workbook.value.id
   const live = studio && !studio.isDisposed && unitId ? studio.getWorkbookModel(unitId) : undefined
   return [studio, unitId, activeSheetId.value, userId.value, workbenchActive.value, studio?.isDisposed,
     studio?.currentUserId, studio?.activeWorkbookId, studio?.editor.state.activeKind, live, live?.activeSheetId,
     studio?.workbenchNavigationGeneration, unitId ? studio?.editor.history.units[unitId] : undefined]
-}
+})
 function getSheetTabContext(): SheetTabContext {
   const studio = props.studio, unitId = workbook.value.id
   const live = studio && !studio.isDisposed && unitId ? studio.getWorkbookModel(unitId) : undefined

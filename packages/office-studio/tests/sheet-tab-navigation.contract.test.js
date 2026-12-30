@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { sheetTabNavigationIndex, snapshotSheetTabOwner, sameSheetTabOwner, snapshotSheetTabContext,
+import { createSheetZoomOwner, sheetTabNavigationIndex, snapshotSheetTabOwner, sameSheetTabOwner, snapshotSheetTabContext,
   sameSheetTabHost, sameSheetTabContext } from '../src/features/sheet-workbench/sheet-tab-navigation.ts'
 
 test('horizontal tab navigation clamps at both boundaries instead of wrapping to another sheet', () => {
@@ -32,6 +32,24 @@ test('tab focus reentrancy checks preserve the original instance, unit, sheet an
     [instance, 'book', 'two', 'user'], [instance, 'book', 'one', 'peer']]) assert.equal(sameSheetTabOwner(captured, next), false)
   owner[1] = 'replacement'
   assert.equal(sameSheetTabOwner(captured, owner), false)
+})
+
+test('zoom drags and presets retain the live tab identity without reviving a previous session', () => {
+  const studio = {}, history = {}, fields = [studio, 'book', 'one', 'user', 2, history]
+  const read = createSheetZoomOwner(() => [...fields])
+  const first = read()
+  assert.equal(read(), first)
+  assert.notEqual(createSheetZoomOwner(() => fields)(), first)
+  for (const [index, replacement] of [[0, {}], [1, 'other'], [2, 'two'], [3, 'peer'], [4, 3], [5, {}]]) {
+    const owner = read(), original = fields[index]
+    fields[index] = replacement
+    const changed = read()
+    assert.notEqual(changed, owner)
+    assert.equal(read(), changed)
+    fields[index] = original
+    assert.notEqual(read(), owner)
+    assert.notEqual(read(), first)
+  }
 })
 
 test('a tab interaction preserves its source, content and history generation until publication', () => {
