@@ -88,6 +88,23 @@ test.beforeEach(async ({ page }) => {
 })
 
 for (const variant of ['classic', 'grid'] as const) {
+  test(`${variant} outline title returns the Canvas to the origin and updates Footer without moving the caret`, async ({ page }) => {
+    await seed(page, variant)
+    expect(await evaluateWorkbench(page, ({ officeAPI }) => officeAPI.getActiveDocument()!
+      .executeWorkbenchUiCommand('doc.operation.toggle-outline', { value: true }))).toBe(true)
+    const title = page.locator('.document-outline__item.is-title')
+    await expect(title).toBeVisible()
+    await expect.poll(async () => (await geometry(page))?.pages.length).toBe(3)
+    const before = await contentState(page)
+    await scrollToPhysicalPage(page, 2)
+    await expect(footer(page).locator('.page-status')).toHaveText('第 3 页，共 3 页')
+    await title.click()
+    await expect(title).toHaveAttribute('aria-current', 'location')
+    await expect(footer(page).locator('.page-status')).toHaveText('第 1 页，共 3 页')
+    await expect.poll(async () => (await geometry(page))?.scrollTop).toBe(0)
+    expect(await contentState(page)).toEqual(before)
+  })
+
   test(`${variant} real Canvas thumb dragging shows the physical page and settles Footer only after release`, async ({ page }) => {
     await seed(page, variant)
     const title = page.getByRole('button', { name: '重命名当前文件', exact: true })

@@ -110,6 +110,10 @@ test('a virtual title never collides with nested paragraph IDs and does not rewr
   const items = buildDocumentOutline(source)
   assert.equal(items[0].id, '__document_outline_title___')
   assert.equal(items[1].id, '__document_outline_title__')
+  assert.equal(activeOutlineIdForBlock(items, source, items[1].blockId, true), items[0].id)
+  assert.equal(activeOutlineIdForBlock(items, source, items[1].blockId), items[1].id)
+  const withoutTitle = buildDocumentOutline(source, { includeDocumentTitle: false })
+  assert.equal(activeOutlineIdForBlock(withoutTitle, source, items[1].blockId, true), items[1].id)
   assert.equal(table.rows[0].cells[0].blocks[0].id, '__document_outline_title__')
 })
 

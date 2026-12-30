@@ -16,6 +16,17 @@ export function sameSheetTabOwner(first: unknown, second: unknown): boolean {
     ? first.length === second.length && first.every((value, index) => Object.is(value, second[index])) : Object.is(first, second)
 }
 
+/** The shared slider and preset menu compare owners by identity. Re-read the
+ * live host fields for every event, but keep one token for an unchanged tab. */
+export function createSheetZoomOwner(read: () => readonly unknown[]) {
+  let current: readonly unknown[] | undefined
+  return () => {
+    const next = read()
+    if (!current || !sameSheetTabOwner(current, next)) current = Object.freeze([...next])
+    return current
+  }
+}
+
 /** A tab interaction retains both its host and the content generation it saw. */
 export interface SheetTabContext {
   owner: unknown

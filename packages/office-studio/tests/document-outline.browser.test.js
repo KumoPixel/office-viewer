@@ -82,6 +82,30 @@ test('outline keyboard focus is separate from activation, and Escape collapses a
   assert.equal((await page.evaluate(() => window.outlineFixture.snapshot())).model, initial.model)
 })
 
+test('outline ignores candidate keys and consumed keys, and does not reclaim focus after Escape', async () => {
+  const first = page.locator('[data-outline-item="heading-1"]')
+  await first.focus()
+  for (const key of ['ArrowDown', 'End', 'Escape']) {
+    const untouched = await first.evaluate((element, key) => {
+      const candidate = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, isComposing: true })
+      const legacy = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, keyCode: 229 })
+      const consumed = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key })
+      consumed.preventDefault()
+      element.dispatchEvent(consumed)
+      return element.dispatchEvent(candidate) && element.dispatchEvent(legacy)
+    }, key)
+    assert.equal(untouched, true)
+    await expect(first).toBeFocused()
+  }
+  await first.evaluate(element => {
+    element.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' }))
+    document.getElementById('outside').focus()
+  })
+  await expect(page.locator('[data-outline-toggle]')).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('#outside')).toBeFocused()
+  assert.deepEqual((await page.evaluate(() => window.outlineFixture.snapshot())).navigations, [])
+})
+
 test('floating outline starts collapsed and closes on outside interaction or heading activation', async () => {
   await page.evaluate(() => window.outlineFixture.mode('float'))
   const toggle = page.getByRole('button', { name: '文档大纲', exact: true })
