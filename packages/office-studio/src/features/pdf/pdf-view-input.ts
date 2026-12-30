@@ -15,6 +15,12 @@ export function pdfWheelPage(index: number, count: number, dx: number, dy: numbe
   if (dy > 0 && Math.ceil(top + height) >= Math.floor(total) && index < count - 1) return index + 1
 }
 
+// pdfs-ui Ef filters the text before Sf parses it. Keep partial drafts (including
+// leading zeroes) intact until the user commits the page number.
+export function pdfPageNumberDraft(text: string): string {
+  return text.replace(/\D/g, '')
+}
+
 export function pdfInputPageIndex(value: string | number | null, count: number) {
   if (value === null || String(value).trim() === '' || count < 1) return
   const n = Number(value)

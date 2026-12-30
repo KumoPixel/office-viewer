@@ -626,11 +626,13 @@ const nativeGeometry = computed(() => {
   const dpi = Math.max(1, Math.min(216, Math.floor(width * 72 / pageSide)))
   return { width, height, dpi }
 })
-// Keep the previous backing store during the thumbnail zoom gesture. CSS
-// projects it at the live size; release requests native pixels for the final DPI.
-const heldGeometry = shallowRef<typeof nativeGeometry.value>()
-watch(() => props.zoomPreview, active => { heldGeometry.value = active ? nativeGeometry.value : undefined }, { flush: 'sync', immediate: true })
-const geometry = computed(() => heldGeometry.value ?? nativeGeometry.value)
+// Read the whole prop update before rendering. Width/height and preview can
+// change together, so a synchronous preview watcher can freeze the new DPI.
+const geometry = shallowRef(nativeGeometry.value)
+watch([nativeGeometry, () => props.zoomPreview, () => props.pdf, () => props.page.id, () => props.interactionOwner],
+  ([next, preview, pdf, pageId, owner], [, , oldPdf, oldId, oldOwner]) => {
+    if (!preview || pdf !== oldPdf || pageId !== oldId || owner !== oldOwner) geometry.value = next
+  }, { flush: 'pre' })
 const canvasStyle = computed(() => ({
   width: `${geometry.value.width}px`,
   height: `${geometry.value.height}px`,

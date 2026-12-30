@@ -5,9 +5,16 @@ import { PdfWorkbenchHosts, type PdfWorkbenchHost } from '../src/features/pdf/pd
 import type { PdfPage } from '../src/features/pdf/pdf-page-plan.ts'
 
 import { pdfPanStep, pdfPanVelocity, pdfPinch } from '../src/features/pdf/pdf-touch-navigation.ts'
-import { pdfInputPageIndex, pdfWheelPercent, pdfWheelPage } from '../src/features/pdf/pdf-view-input.ts'
+import { pdfInputPageIndex, pdfPageNumberDraft, pdfWheelPercent, pdfWheelPage } from '../src/features/pdf/pdf-view-input.ts'
 
 describe('PDF-specific viewport input (pdfs-ui 1.6.3 zd / Ef / Ld)', () => {
+  it('filters page text before parsing and clamps only on commit', () => {
+    const drafts = ['第 002 页', '1.2', '1e3', '未输入', '0', '９'].map(pdfPageNumberDraft)
+    expect(drafts).toEqual(['002', '12', '13', '', '0', ''])
+    expect(drafts.map(value => pdfInputPageIndex(value, 12))).toEqual([1, 11, 11, undefined, 0, undefined])
+    expect(pdfInputPageIndex('3', 0)).toBeUndefined()
+    expect(pdfInputPageIndex('9'.repeat(400), 10)).toBeUndefined()
+  })
   it('scales multiplicatively, ignores lateral deltas and honors wheel units and limits', () => {
     const wheel = (deltaY: number, deltaMode = 0, deltaX = 0) => ({ deltaX, deltaY, deltaMode })
     const up = pdfWheelPercent(100, wheel(-80))

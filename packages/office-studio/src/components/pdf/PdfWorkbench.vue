@@ -125,6 +125,7 @@ import { usePdfPageText } from './use-pdf-page-text.ts'
 import { usePdfPageFiles, type PdfPageFileMode } from './use-pdf-page-files.ts'
 import { usePdfPageCopy } from './use-pdf-page-copy.ts'
 import { usePdfPageFrame } from './use-pdf-page-frame.ts'
+import { usePdfStatusZoom } from './use-pdf-status-zoom.ts'
 import { usePdfPrint } from './use-pdf-print.ts'
 import { usePdfProtection } from './use-pdf-protection.ts'
 import { usePdfRedactions, type PdfRedactionMark } from './use-pdf-redactions.ts'
@@ -1069,15 +1070,15 @@ watch([layout, scrollRequest], () => {
   setScrollTop(frame ? Math.max(0, frame.top - pageViewport.value.padding) : 0, frame ? undefined : 0)
 }, { flush: 'post' })
 
-function updateScroll(): void {
+function updateScroll(previousTop = scrollTop.value): void {
   const element = viewport.value
   if (!element) return
-  const previousTop = scrollTop.value
   scrollTop.value = element.scrollTop
   scrollLeft.value = element.scrollLeft
   const controlled = controlledScrollTop === element.scrollTop
   controlledScrollTop = undefined
   if (controlled || !continuous.value || grabbing.value || modalOpen.value || thumbnailZoomPreview.value || wheelPreview.value || touchPreview.value) return
+  if (deferStatusScroll(() => updateScroll(previousTop))) return
   const activeAt = (frames: typeof pageLayout.value.frames, top: number) => props.studio.pdfEditorEnabled
     ? pdfActivePageIndex(frames, top, { width: element.clientWidth, height: element.clientHeight }, selectedIndex.value, pageViewport.value.padding)
     : pdfPageIndexAt(frames, pdfReadingPosition(top, element.clientHeight))
@@ -1356,6 +1357,10 @@ function setZoom(value: unknown): boolean {
 let wheelPageAt = -Infinity
 const wheelPreview = ref(false)
 const touchPreview = ref(false)
+const statusZoomSession = computed(() => [canvasInteractionOwner.value, currentId.value, revision.value, scrollRequest.value,
+  viewport.value, layout.value, canView.value, modalOpen.value, extensions.value?.isUIVisible('footer')])
+const { preview: statusZoomPreview, change: changeStatusZoom, deferScroll: deferStatusScroll } =
+  usePdfStatusZoom(() => zoom.value, () => statusZoomSession.value)
 const touchPages = shallowRef<Array<{ cancelTouchInteraction(): void; touchEditAt(event: PointerEvent): boolean }>>([])
 interface PdfWheelGesture {
   element: HTMLElement
@@ -3860,7 +3865,7 @@ defineExpose({ save, saveCopy, focus })
             :data-pdf-current-page="frame.id === currentId" :style="continuous && { insetBlockStart: `${frame.top}px` }">
             <PdfPageCanvas ref="touchPages" v-if="pages[frame.index]" :pdf="pdf" :page="pages[frame.index]!" :revision="revision"
               :width="frame.width" :height="frame.height" :preload="!pageVisible(frame)" :queue="queue" :include-annotations="showAnnotations" :background-page="frame.id !== currentId"
-              :palette-point="frame.id === currentId ? palettePoint : undefined" :zoom-preview="!!thumbnailZoomPreview || wheelPreview || touchPreview" :activate-page="activateCanvasPage" v-slot="{ textBackdropId }"
+              :palette-point="frame.id === currentId ? palettePoint : undefined" :zoom-preview="!!thumbnailZoomPreview || wheelPreview || touchPreview || statusZoomPreview" :activate-page="activateCanvasPage" v-slot="{ textBackdropId }"
               :editing-content-object-id="frame.id === currentId && inlineDraft?.body && inlineContentReady && !inlineText.locked.value ? inlineDraft.object.id : undefined"
               :editing-content-object-body="frame.id === currentId && inlineDraft?.body && inlineContentReady && !inlineText.locked.value ? inlineDraft.body : undefined"
               :editing-content-object-bounds="frame.id === currentId && inlineDraft?.body && inlineContentReady && !inlineText.locked.value ? inlineDraft.object.bounds : undefined"
@@ -3959,12 +3964,14 @@ defineExpose({ save, saveCopy, focus })
       <WorkbenchUIPart part="floating" :unit-id="unitId" />
       <WorkbenchUIPart part="footer" :unit-id="unitId" />
       <PdfStatusBar :label-choices="labelChoices" :page-id="currentId" @navigate-label="pageId => execute(actions.goToPage, { pageId })" :owner="canvasInteractionOwner" :get-zoom-owner="() => canvasInteractionOwner" v-if="canView && !organizerOpen && extensions?.isUIVisible('footer') !== false" :index="selectedIndex" :count="pages.length"
-        :percentage="pageSize.percentage" :navigation-disabled="actionLocked(actions.goToPage)" :zoom-disabled="actionLocked(actions.setZoom)"
+        :revision="revision" :is-current="canvasInteractionCurrent" :percentage="pageSize.percentage"
+        :navigation-disabled="modalOpen || actionLocked(actions.goToPage)" :zoom-disabled="modalOpen || actionLocked(actions.setZoom)"
         :zoom-in-disabled="actionLocked(actions.zoomIn)" :zoom-out-disabled="actionLocked(actions.zoomOut)"
         :sidebar-disabled="actionLocked(sidebar === 'outline' ? actions.outline : actions.thumbnails)"
         :sidebar-open="sidebar !== null" :sidebar-visible="extensions?.isUIVisible('left-sidebar') !== false"
         @navigate="index => execute(actions.goToPage, { index })" @sidebar="execute(sidebar === 'outline' ? actions.outline : actions.thumbnails)"
-        @zoom="zoom => execute(actions.setZoom, { zoom })" @zoom-step="delta => execute(delta < 0 ? actions.zoomOut : actions.zoomIn)" />
+        @zoom="zoom => changeStatusZoom(() => execute(actions.setZoom, { zoom }))"
+        @zoom-step="delta => changeStatusZoom(() => execute(delta < 0 ? actions.zoomOut : actions.zoomIn))" />
       <WorkbenchUIPart part="custom-footer" :unit-id="unitId" />
       <PdfPageOrganizer :page-labels="sourceInformation?.pageLabels" :interaction-owner="canvasInteractionOwner" :interaction-current="organizerInteractionCurrent" :open="organizerOpen && canView" :pdf="pdf" :pages="pages" :active-id="currentId" :revision="revision" :queue="queue"
         :editable="canOrganizePages && !actionLocked(PDF_COMMANDS.changePages)" :copyable="nativeCopyEnabled" :copy-busy="pageCopyBusy" :numberable="canEditContent" :exportable="nativeExportEnabled" :downloadable="nativeDownloadEnabled" :printable="printEnabled && !printBlocked" :is-action-disabled="actionLocked"
