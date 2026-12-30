@@ -56,10 +56,15 @@ const tabStopId = computed(() => items.value.find((item) => item.id === focusedI
   ?? items.value[0]?.id)
 
 function setOpen(value: boolean, restoreFocus = false): void {
+  const source = props.model, panel = root.value
   if (props.open === undefined) internalOpen.value = value
   emit('update:open', value)
-  const source = props.model
-  if (restoreFocus) void nextTick(() => { if (active && props.model === source) toggleElement()?.focus() })
+  if (restoreFocus && panel) void nextTick(() => {
+    if (!active || expanded.value || props.model !== source || panel !== root.value || !panel.isConnected) return
+    const { activeElement, body } = panel.ownerDocument
+    if (activeElement && activeElement !== body && !panel.contains(activeElement)) return
+    toggleElement()?.focus({ preventScroll: true })
+  })
 }
 
 function toggleElement(): HTMLButtonElement | null {
@@ -89,6 +94,7 @@ function navigate(item: DocumentOutlineItem): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (!active || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape' && expanded.value) {
     event.preventDefault()
     event.stopPropagation()

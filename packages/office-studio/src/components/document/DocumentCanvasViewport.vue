@@ -1359,9 +1359,9 @@ watch([() => props.host, () => props.inspectionHost], ([nextHost, nextInspection
     const current = props.captureInputSession?.()
     if (disposed || !active || source !== props.model || !sameDocumentBlockHost(host, props.host)
       || session && (!current?.valid || current.generation !== session.generation || current.modelRevision !== session.modelRevision)) return
-    // A search result can change the edited story without ending keyboard navigation in the panel.
+    // A search or outline jump can change the story while the panel owns keyboard focus.
     const activeElement = scrollRef.value?.ownerDocument.activeElement
-    if (!activeElement?.closest('.find-replace-toolbar')) focus()
+    if (!activeElement?.closest('.find-replace-toolbar, .document-outline')) focus()
     if (restoreVersion === viewportRestoreVersion) ensureCaretVisible()
   })
 }, { deep: true })
@@ -3633,6 +3633,19 @@ function paste(event: ClipboardEvent) {
   }, mode)
 }
 
+function scrollToDocumentStart(): boolean {
+  const element = scrollRef.value
+  if (!active || disposed || !element?.isConnected || !scrollbarViewAllowed.value || composing.value || storyComposing.value || preview.value
+    || layoutSource !== props.model || layout.value.inspectionHost || !layout.value.pages.length) return false
+  // The outline title addresses the viewport origin, independent of the page
+  // inset. A pending caret reveal must not undo this view-only navigation.
+  viewportRestoreVersion++
+  pendingCaretReveal = false
+  pendingScrollRestore = undefined
+  element.scrollTo({ top: 0, ...(layout.value.pageLayoutType === 'horizontal' ? { left: 0 } : {}), behavior: 'instant' })
+  syncViewport('selection')
+  return true
+}
 function scrollToPage(index: number) {
   const page = layout.value.pages[index]
   const origin = sceneOffset(layout.value, { ...viewport.value, scrollLeft: 0, scrollTop: 0 })
@@ -3824,7 +3837,7 @@ function captureDrawingInstances(refs: readonly DocumentDrawingRef[]) {
   return drawingAffinity.value.size ? captureDocumentDrawingInstances(drawingObjects.value, refs, drawingAffinity.value) : undefined
 }
 
-defineExpose({ captureDrawingInstances, canReplaceListSelection, setMarkerMode, positionTable, focus, focusStory, revealStory, storyRange, cancelInput, cancelContentControlPopup, clearImageSelection, executeContentControlCommand, scrollToPage, scrollToBlock, captureScrollOffset, restoreScrollOffset, backend, getLayout: () => layout.value, getLayoutOwner: () => canvasOwner, isBodyComposing: () => composing.value })
+defineExpose({ captureDrawingInstances, canReplaceListSelection, setMarkerMode, positionTable, focus, focusStory, revealStory, storyRange, cancelInput, cancelContentControlPopup, clearImageSelection, executeContentControlCommand, scrollToPage, scrollToDocumentStart, scrollToBlock, captureScrollOffset, restoreScrollOffset, backend, getLayout: () => layout.value, getLayoutOwner: () => canvasOwner, isBodyComposing: () => composing.value })
 </script>
 
 <template>

@@ -391,7 +391,10 @@ const workbenchRef = ref<HTMLElement | null>(null)
 const fullscreenDocument = shallowRef<Document>()
 const workbenchWidth = ref(1440)
 const visibleBlockId = ref<string>()
-const outlineNavigationTarget = ref<string>()
+// A virtual document title has no paragraph address. null pins it until the
+// next manual scroll or selection; undefined follows the visible paragraph.
+const outlineNavigationTarget = ref<string | null>()
+const outlineOwnerVersion = ref(0)
 const outlineMode = computed(() => documentOutlinePlacement({ availableWidth: workbenchWidth.value, pageWidth: model.value.page.width, zoom: zoom.value }))
 const outlineParagraphBounds = computed(() => layoutSource.value === model.value
   ? documentOutlineParagraphBounds(model.value, layout.value.lines, layout.value.pageLayoutType === 'horizontal') : [])
@@ -665,7 +668,8 @@ const permissionContext = computed(() => ({
 }))
 const permissionTargets = computed(() => documentPermissionTargetOptions(model.value, createRibbonTranslator(officeLocale.value, 'doc')))
 const outlineItems = computed(() => buildDocumentOutline(model.value, { permission: permissionContext.value }))
-const activeOutlineId = computed(() => activeOutlineIdForBlock(outlineItems.value, model.value, visibleBlockId.value ?? selection.value.focus.cellBlockId ?? selection.value.focus.blockId))
+const activeOutlineId = computed(() => activeOutlineIdForBlock(outlineItems.value, model.value,
+  visibleBlockId.value ?? selection.value.focus.cellBlockId ?? selection.value.focus.blockId, outlineNavigationTarget.value === null))
 const canViewDocument = computed(() => resolveDocumentPermission(model.value.permissionRules ?? [], permissionContext.value, 'view').allowed)
 watch([canViewDocument, () => permissionContext.value.userId], ([allowed, user], [, previousUser]) => {
   if (!allowed || user !== previousUser) {
@@ -859,6 +863,13 @@ const fieldOpenHistoryGeneration = computed(() => {
     ? liveDocumentApi.value.id === model.value.id ? liveDocumentApi.value.getHistoryGeneration() : undefined
     : fieldCacheState.value?.unitId === model.value.id ? fieldCacheState.value?.historyGeneration : undefined
 })
+watch([() => model.value.id, liveDocumentApi, () => props.studio, fieldOpenHistoryGeneration, canViewDocument,
+  () => permissionContext.value.userId], () => {
+  // Reopening a snapshot can reuse both the unit id and paragraph ids.
+  outlineOwnerVersion.value++
+  visibleBlockId.value = undefined
+  outlineNavigationTarget.value = undefined
+}, { flush: 'sync' })
 watch([() => liveDocumentApi.value, () => props.fieldCacheAdapter, () => model.value.id, fieldOpenHistoryGeneration], () => {
   if (pageSettingsOpen.value && !pageSettingsTargetCurrent()) setPageSettingsOpen(false, false)
 }, { flush: 'sync' })
@@ -1828,7 +1839,8 @@ function applyInputState(api: FDocument, event: ApiEventMap['DocumentInputStateC
   }
   const activeElement = workbenchRef.value?.ownerDocument.activeElement
   const controlInputFocused = !!activeElement?.closest('.content-control-overlay, .content-control-editor, .document-character-picker, .document-character-picker__variants, .document-character-picker__tone-menu')
-  const restoreFocus = !searchPanelDispatch && !activeElement?.closest('.find-replace-toolbar') && !applyingOpenFieldCache && !applyingPageSetup && !applyingHeaderFooterOperation && !pageSettingsOpen.value
+  // Outline navigation owns its focus handoff (Canvas or floating toggle).
+  const restoreFocus = !searchPanelDispatch && !activeElement?.closest('.find-replace-toolbar, .document-outline') && !applyingOpenFieldCache && !applyingPageSetup && !applyingHeaderFooterOperation && !pageSettingsOpen.value
     && !(tableProperties.value?.open && activeElement?.closest('[role="tab"]'))
     && !activeElement?.closest('.document-table-text-panel, .document-table-border-panel')
   const controlFocusReleased = () => !controlInputFocused || !activeElement?.isConnected
@@ -1901,6 +1913,7 @@ function applyInputState(api: FDocument, event: ApiEventMap['DocumentInputStateC
         }
       }
       visibleBlockId.value = range.focus.cellBlockId ?? range.focus.blockId
+      if (outlineNavigationTarget.value !== visibleBlockId.value) outlineNavigationTarget.value = undefined
       void nextTick(() => { if (restoreFocus && controlFocusReleased() && inputFocusAvailable() && current() && sameDocumentBlockHost(host, editingHost.value)) canvasRef.value?.focus() })
       return
     }
@@ -3270,19 +3283,26 @@ function setActivePage(index: number): boolean {
   canvas.scrollToPage(index)
   return true
 }
-function jumpToHeading(id: string, offset = 0) {
+function jumpToHeading(id: string, offset = 0, focusCanvas = true) {
   if (!inputStateActive.value || documentInputComposing.value) return
   const source = model.value, api = liveDocumentApi.value
+  const owner = outlineOwnerVersion.value, canvas = canvasRef.value
+  const focused = workbenchRef.value?.ownerDocument.activeElement
   const target = outlineItems.value.find(item => item.id === id)?.target ?? textTargets(source).find(target => (target.cellBlockId ?? target.blockId) === id)
   if (!target) return
   const next = normalizeDocumentHeadingSelection(model.value, collapsedSelection({ ...target, offset }), headingVisibility.value)
   if (!resolveDocumentPermission(source.permissionRules ?? [], permissionContext.value, 'view', permissionTargetsForSelection(source, next)).allowed) return
   if ((storyLocation.value || editingHost.value || blockHostInspection.value) && !closeStory(false)) return
-  if (model.value !== source || liveDocumentApi.value !== api) return
+  if (model.value !== source || liveDocumentApi.value !== api || owner !== outlineOwnerVersion.value) return
   const paragraphId = next.focus.cellBlockId ?? next.focus.blockId
   outlineNavigationTarget.value = paragraphId; onSelection(next)
-  if (model.value !== source || liveDocumentApi.value !== api) return
-  scheduleInputFocus(() => { canvasRef.value?.scrollToBlock(paragraphId); canvasRef.value?.focus() })
+  scheduleInputFocus(() => {
+    if (model.value !== source || liveDocumentApi.value !== api || owner !== outlineOwnerVersion.value
+      || !canvas || canvas !== canvasRef.value || outlineNavigationTarget.value !== paragraphId || !canViewDocument.value) return
+    canvas.scrollToBlock(paragraphId)
+    const host = workbenchRef.value?.ownerDocument
+    if (focusCanvas && host && (host.activeElement === focused || host.activeElement === host.body)) canvas.focus()
+  })
 }
 function onDocumentLayout(value: DocumentLayout, source: DocumentModel, canvasOwner?: object) {
   if (!canvasRef.value || (canvasOwner && canvasOwner !== canvasRef.value.getLayoutOwner()) || source !== model.value) return
@@ -3359,6 +3379,7 @@ function onViewportChange(location: DocumentViewportLocation, source?: DocumentM
   if (location.pageIndex !== undefined) activePageIndex.value = location.pageIndex
   const horizontal = layout.value.pageLayoutType === 'horizontal' ? { left: location.left, right: location.right } : undefined
   const target = outlineNavigationTarget.value
+  if (target === null && location.reason === 'scroll') outlineNavigationTarget.value = undefined
   if (target) {
     const heading = outlineParagraphBounds.value.find(candidate => candidate.blockId === target)
     // A short page may not scroll at all; keep the explicitly selected heading
@@ -3371,11 +3392,16 @@ function onViewportChange(location: DocumentViewportLocation, source?: DocumentM
   visibleBlockId.value = outlineItems.value.find(item => item.id === outlineId)?.blockId ?? location.firstVisibleParagraphId ?? location.firstVisibleBlockId
 }
 function navigateOutline(item: DocumentOutlineItem) {
-  if (!inputStateActive.value || documentInputComposing.value) return
+  if (!inputStateActive.value || documentInputComposing.value || !canViewDocument.value || blockHostInspection.value) return
   const current = outlineItems.value.find(entry => entry.id === item.id)
-  if (!current) return
-  if (current.blockId) jumpToHeading(current.blockId)
-  else if (resolveDocumentPermission(model.value.permissionRules ?? [], permissionContext.value, 'view').allowed) setActivePage(0)
+  if (!current || current.blockId !== item.blockId) return
+  if (current.blockId) jumpToHeading(current.blockId, 0, outlineMode.value !== 'float')
+  else if (current.isTitle && layoutSource.value === model.value) {
+    const owner = outlineOwnerVersion.value, source = model.value
+    if (canvasRef.value?.scrollToDocumentStart() && owner === outlineOwnerVersion.value && source === model.value) {
+      outlineNavigationTarget.value = null
+    }
+  }
 }
 function captureDocumentContextTarget(story = currentStoryRange.value): DocumentContextTarget {
   return {
@@ -4530,6 +4556,7 @@ function activateSearchSelection(range: DocumentSelection, host?: DocumentAuxili
     selection.value = cloneDocumentSelection(range); standalonePendingMarks.value = {}
     visibleBlockId.value = range.focus.cellBlockId ?? range.focus.blockId
   }
+  outlineNavigationTarget.value = undefined
   activeContentControlId.value = undefined; documentContextMenu.value = undefined
   const state = api?.getInputState(), epoch = inputStateEpoch
   void nextTick(() => {
@@ -6001,7 +6028,7 @@ const { request: printRequest, busy: printBusy, error: printError, progress: pri
     <main v-show="menuExtensions?.isUIVisible('content') !== false" class="editor-workspace">
       <WorkbenchUIPart part="custom-left" :unit-id="model.id" />
       <WorkbenchUIPart part="left-sidebar" :unit-id="model.id" />
-      <DocumentOutline :items="outlineItems" v-if="chrome.leftSidebar && canViewDocument && showOutline && !isFocusMode && !blockHostInspection && editingHost?.kind !== DocHostKind.Note" :model="model" :active-id="activeOutlineId" :mode="outlineMode" :max-width="256" :disabled="!inputStateActive || documentInputComposing" @navigate="navigateOutline" />
+      <DocumentOutline :key="outlineOwnerVersion" :items="outlineItems" v-if="chrome.leftSidebar && canViewDocument && showOutline && !isFocusMode && !blockHostInspection && editingHost?.kind !== DocHostKind.Note" :model="model" :active-id="activeOutlineId" :mode="outlineMode" :max-width="256" :disabled="!inputStateActive || documentInputComposing" @navigate="navigateOutline" />
       <Splitter class="document-editor-splitter" :styles="documentSplitterStyles" :destroy-on-hidden="false" @resize="resizeDocumentDock">
         <SplitterPanel class="document-canvas-panel" :min="160" :resizable="documentDockOpen">
           <DocumentCanvasViewport ref="canvasRef" :list-text-ranges="activeListSelection?.ranges" :list-range-request="activeListSelection" :table-input-cleared="tableInputCleared" @unresolved-table-input="onUnresolvedTableInput" @unresolved-note-table="onUnresolvedNoteTable" :studio="studio" :chart-themes="chartThemes" :model="model" :heading-visibility="editingHost ? undefined : headingVisibility" :remote-presence="remotePresence" :host="editingHost" :inspection-host="blockHostInspection?.host" :selection="selection" :zoom="zoom" :scrollbar-config="scrollbarConfig" :page-layout-type="pageLayoutType" :page-margin-left="pageMarginLeft" :page-margin-top="pageMarginTop" :fit-to-width="fitToWidth" :container="container" :locale="footerLocale" :region="officeRegion" :translate="t" wheel-zoom-enabled @wheel-zoom="onCanvasWheelZoom" :search-matches="searchMatches" :spelling-matches="spellingMatches"

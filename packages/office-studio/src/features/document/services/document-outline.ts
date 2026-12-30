@@ -128,8 +128,13 @@ export function buildDocumentOutline(model: DocumentModel, options: DocumentOutl
   return items
 }
 
-/** Return the current section when the caret is in a heading or its body. */
-export function activeOutlineIdForBlock(items: readonly DocumentOutlineItem[], model: DocumentModel, blockId: string): string | undefined {
+/** The virtual title can be selected without moving the caret into a heading. */
+export function activeOutlineIdForBlock(items: readonly DocumentOutlineItem[], model: DocumentModel, blockId: string,
+  preferDocumentTitle = false): string | undefined {
+  if (preferDocumentTitle) {
+    const title = items.find(item => item.isTitle && !item.blockId)
+    if (title) return title.id
+  }
   const targets = textTargets(model), sourceOrder = targets.findIndex(target => (target.cellBlockId ?? target.blockId) === blockId)
   const blockIndex = model.blocks.findIndex((block) => block.id === blockId)
   if (sourceOrder < 0 && blockIndex < 0) return undefined
